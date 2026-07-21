@@ -159,11 +159,9 @@ async def delete_document(document_id: int, db: AsyncSession = Depends(get_db), 
     from app.models.memory import OperationalMemory
     from sqlalchemy import delete, update, or_
 
-    # 1. Find KG Nodes sourced from this document
     nodes_result = await db.execute(select(KGNode.id).where(KGNode.source_document_id == document_id))
     node_ids = nodes_result.scalars().all()
 
-    # 2. Delete Knowledge Graph edges referencing this document or its nodes
     if node_ids:
         await db.execute(
             delete(KGEdge).where(
@@ -177,26 +175,21 @@ async def delete_document(document_id: int, db: AsyncSession = Depends(get_db), 
     else:
         await db.execute(delete(KGEdge).where(KGEdge.evidence_document_id == document_id))
 
-    # 3. Delete Knowledge Graph nodes sourced from this document
     await db.execute(delete(KGNode).where(KGNode.source_document_id == document_id))
 
-    # 4. Unlink optional foreign keys referencing this document
     await db.execute(update(ComplianceCheck).where(ComplianceCheck.evidence_document_id == document_id).values(evidence_document_id=None))
     await db.execute(update(Incident).where(Incident.source_document_id == document_id).values(source_document_id=None))
     await db.execute(update(OperationalMemory).where(OperationalMemory.source_document_id == document_id).values(source_document_id=None))
 
-    # 5. Delete audit and version history
     await db.execute(delete(KnowledgeFreshness).where(KnowledgeFreshness.document_id == document_id))
     await db.execute(delete(VersionRecord).where(or_(VersionRecord.document_id == document_id, VersionRecord.supersedes_id == document_id)))
 
-    # 6. Delete entities, chunks, and document row
     await db.execute(delete(Entity).where(Entity.document_id == document_id))
     await db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
     await db.execute(delete(Document).where(Document.id == document_id))
 
     await db.commit()
 
-    # 7. Delete vectors from ChromaDB
     from app.services.embedding_service import EmbeddingService
     try:
         embedding_svc = EmbeddingService.get_instance()
@@ -204,7 +197,6 @@ async def delete_document(document_id: int, db: AsyncSession = Depends(get_db), 
     except Exception as e:
         print(f"Chroma document deletion info: {e}")
 
-    # 8. Delete physical file
     if os.path.exists(doc.file_path):
         try:
             os.remove(doc.file_path)
